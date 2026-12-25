@@ -84,6 +84,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 ui-monospace,Menl
 
 <details><summary>Detalii tehnice</summary><pre id="log"></pre></details>
 
+<script src="sunet.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -107,30 +108,6 @@ const store = {
 };
 let events = store.get('dpf-events'), samples = store.get('dpf-samples');
 let demo = false, demoEvents = [];
-
-/* ---------- sunet ---------- */
-let audio;
-function unlockAudio() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return;
-  audio = audio || new AC();
-  audio.resume && audio.resume();
-}
-function beeps(freq, count, len = .3) {
-  if (!audio) return;
-  if (audio.state !== 'running') audio.resume();
-  for (let i = 0; i < count; i++) {
-    const t = audio.currentTime + .05 + i * (len + .15), o = audio.createOscillator(), g = audio.createGain();
-    o.frequency.value = freq; o.type = 'square';
-    g.gain.setValueAtTime(.35, t); g.gain.setValueAtTime(0, t + len);
-    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len);
-  }
-}
-function say(text) {
-  if (!('speechSynthesis' in window)) return;
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'ro-RO';
-  speechSynthesis.cancel(); setTimeout(() => speechSynthesis.speak(u), 1500);
-}
 
 /* ---------- legatura BLE cu ELM327 ---------- */
 class Elm {
