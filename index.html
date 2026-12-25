@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14171a">
+<title>Monitor DPF</title>
+<style>
+:root{--bg:#14171a;--panel:#1e2327;--line:#30373d;--text:#f0f2f3;--dim:#a3adb5;--ok:#7fd1a5;--hot:#ff6b3d;--warn:#f2c14e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.4 -apple-system,system-ui,sans-serif;
+ padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));max-width:640px;margin-inline:auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+h1{font-size:18px;margin:0}
+#link{color:var(--dim);font-size:15px;text-align:right}
+#state{border-radius:18px;padding:18px 20px;background:var(--panel);border:2px solid var(--line);min-height:128px;
+ display:flex;flex-direction:column;justify-content:center}
+#state strong{display:block;font-size:clamp(30px,8.5vw,44px);line-height:1.05;letter-spacing:-.02em}
+#state p{margin:8px 0 0;font-size:18px}
+#dash{position:relative;margin:16px auto 4px;max-width:400px}
+#dash svg{display:block;width:100%}
+#dash text{fill:var(--dim);font:600 15px -apple-system,system-ui,sans-serif;text-anchor:middle;dominant-baseline:middle}
+#arc{transition:stroke-dashoffset .3s linear}
+#needle{transform-origin:150px 150px;transition:transform .3s linear}
+#speed{position:absolute;inset:auto 0 0;text-align:center;font-variant-numeric:tabular-nums}
+#speed b{font-size:44px;line-height:1;letter-spacing:-.02em}
+#speed span{display:block;color:var(--dim);font-size:16px}
+#hint{min-height:24px;margin:8px 0 0;text-align:center;color:var(--warn);font-size:16px}
+.stale #speed b{color:var(--dim)}
+#state.ok{border-color:var(--ok)}#state.ok strong{color:var(--ok)}
+#state.warn{border-color:var(--warn)}#state.warn strong{color:var(--warn)}
+#state.regen{background:var(--hot);border-color:var(--hot);color:#1a0b05;animation:p 1.2s ease-in-out infinite alternate}
+@keyframes p{to{background:#ff8f6b}}
+@media(prefers-reduced-motion:reduce){#state.regen{animation:none}#arc,#needle{transition:none}}
+.row{display:flex;gap:10px;margin:14px 0}
+button{flex:1;min-height:52px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);
+ font:600 17px/1.2 inherit;font-family:inherit;padding:10px 12px}
+button.main{background:var(--text);color:var(--bg);border-color:var(--text)}
+button:disabled{opacity:.45}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
+dl{margin:0;display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+dl div{padding:13px 4px;border-bottom:1px solid var(--line)}
+dl div:nth-child(even){padding-left:16px;border-left:1px solid var(--line)}
+dt{color:var(--dim);font-size:15px}
+dd{margin:2px 0 0;font-size:25px;font-weight:650;font-variant-numeric:tabular-nums}
+dl.stale dd{color:var(--dim)}
+h2{font-size:17px;margin:26px 0 8px}
+ul{list-style:none;margin:0;padding:0}
+li{padding:11px 0;border-bottom:1px solid var(--line);font-size:16px}
+.dim{color:var(--dim);font-size:15px}
+summary{padding:14px 0;font-weight:600;min-height:48px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 ui-monospace,Menlo,monospace;color:var(--dim);max-height:280px;overflow:auto;margin:0}
+@media(orientation:landscape) and (min-width:640px){body{max-width:980px}
+ #top{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:center}dl{grid-template-columns:repeat(4,1fr)}
+ dl div,dl div:nth-child(even){padding-left:12px;border-left:0}}
+</style>
+</head>
+<body>
+<header><h1>Monitor DPF</h1><span id="link" role="status">Neconectat</span></header>
+
+<div id="top"><section id="state" aria-live="assertive"><strong id="title">Neconectat</strong><p id="msg">Pune contactul și apasă Conectează.</p></section>
+<div id="gauge"><div id="dash" role="img" aria-label="Turometru">
+<svg viewBox="0 0 300 235"><g id="ticks"></g>
+<path id="track" fill="none" stroke="#30373d" stroke-width="14" pathLength="100"/>
+<path id="red" fill="none" stroke="#8a3a22" stroke-width="14"/>
+<path id="arc" fill="none" stroke="#f0f2f3" stroke-width="14" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+<g id="needle"><path d="M150 150 L150 62" stroke="#ff6b3d" stroke-width="5" stroke-linecap="round"/></g>
+<circle cx="150" cy="150" r="9" fill="#ff6b3d"/><text x="150" y="112">x1000</text></svg>
+<div id="speed"><b id="kmh">–</b><span>km/h, <i id="rpm" style="font-style:normal">–</i> rpm</span></div></div>
+<p id="hint"></p></div></div>
+
+<div class="row"><button id="connect" class="main">Conectează</button><button id="demo">Demo</button></div>
+<div class="row"><button id="sound">Test sunet</button><button id="export">Trimite istoricul</button></div>
+
+<h2>Cursa</h2>
+<dl id="trip"></dl>
+<h2>Motor</h2>
+<dl id="engine"></dl>
+<h2>DPF</h2>
+<dl id="vals"></dl>
+
+<h2>Regenerări</h2>
+<ul id="events"></ul>
+
+<details><summary>Detalii tehnice</summary><pre id="log"></pre></details>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const FULL = s => `0000${s}-0000-1000-8000-00805f9b34fb`;
+// FFF0 e serviciul gasit pe ELM-ul tau; restul sunt rezerve pentru alte adaptoare
+const SERVICES = [FULL('fff0'), FULL('ffe0'), FULL('18f0'), 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+
+/* ---------- jurnal ---------- */
+const lines = [];
+function log(t) {
+  lines.push(new Date().toLocaleTimeString('ro-RO') + '  ' + t);
+  if (lines.length > 250) lines.shift();
+  $('log').textContent = lines.slice().reverse().join('\n');
+}
+
+/* ---------- stocare (doar pe telefonul asta) ---------- */
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { log('Nu pot salva istoricul'); } }
+};
+let events = store.get('dpf-events'), samples = store.get('dpf-samples');
+let demo = false, demoEvents = [];
+
+/* ---------- sunet ---------- */
+let audio;
+function unlockAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  audio = audio || new AC();
+  audio.resume && audio.resume();
+}
+function beeps(freq, count, len = .3) {
+  if (!audio) return;
+  if (audio.state !== 'running') audio.resume();
+  for (let i = 0; i < count; i++) {
+    const t = audio.currentTime + .05 + i * (len + .15), o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.type = 'square';
+    g.gain.setValueAtTime(.35, t); g.gain.setValueAtTime(0, t + len);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len);
+  }
+}
+function say(text) {
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'ro-RO';
+  speechSynthesis.cancel(); setTimeout(() => speechSynthesis.speak(u), 1500);
+}
+
+/* ---------- legatura BLE cu ELM327 ---------- */
+class Elm {
+  constructor() { this.buf = ''; this.done = null; }
+  async pick() {
+    this.device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICES[0]] }, { namePrefix: 'OBD' }, { namePrefix: 'V-LINK' }, { namePrefix: 'Vgate' }],
+      optionalServices: SERVICES
+    });
+    this.device.addEventListener('gattserverdisconnected', () => { this.up = false; });
+  }
+  async open() {
+    const server = await this.device.gatt.connect();
+    for (const id of SERVICES) {
+      let chars;
+      try { chars = await (await server.getPrimaryService(id)).getCharacteristics(); } catch { continue; }
+      const rx = chars.find(c => c.properties.notify || c.properties.indicate);
+      const can = c => c.properties.write || c.properties.writeWithoutResponse;
+      const tx = chars.find(c => can(c) && c !== rx) || chars.find(can);
+      if (!rx || !tx) continue;
+      if (this.rx) this.rx.removeEventListener('characteristicvaluechanged', this.onData);
+      this.onData = e => this.data(e.target.value);
+      this.rx = rx; this.tx = tx;
+      rx.addEventListener('characteristicvaluechanged', this.onData);
+      await rx.startNotifications();
+      log(`BLE: ${id.slice(4, 8)} citire ${rx.uuid.slice(4, 8)} scriere ${tx.uuid.slice(4, 8)}`);
+      this.up = true;
+      return;
+    }
+    throw new Error('Nu găsesc serviciul de date al ELM-ului');
+  }
+  data(view) {
+    this.buf += new TextDecoder().decode(view);
+    if (this.buf.includes('>') && this.done) this.done(true);
+  }
+  async cmd(text, wait = 3000) {
+    if (!this.up) throw new Error('Legătura Bluetooth s-a întrerupt');
+    this.buf = '';
+    const reply = new Promise(res => {
+      const t = setTimeout(() => this.done && this.done(false), wait);
+      this.done = ok => { clearTimeout(t); this.done = null; res(ok); };
+    });
+    const bytes = new TextEncoder().encode(text + '\r');
+    if (this.tx.properties.write && this.tx.writeValueWithResponse) await this.tx.writeValueWithResponse(bytes);
+    else if (this.tx.properties.writeWithoutResponse && this.tx.writeValueWithoutResponse) await this.tx.writeValueWithoutResponse(bytes);
+    else await this.tx.writeValue(bytes);
+    await reply;
+    return this.buf.replace(/>/g, '').split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+  }
+  close() { try { this.device.gatt.disconnect(); } catch {} }
+}
+
+/* ---------- citirea masinii ---------- */
+function payload(rows, request, count) {
+  const text = rows.map(r => r.toUpperCase().replace(/^[0-9A-F]:/, '')).join('').replace(/\s/g, '');
+  const head = (parseInt(request.slice(0, 2), 16) + 0x40).toString(16).toUpperCase() + request.slice(2);
+  const m = text.match(new RegExp(head + `((?:[0-9A-F]{2}){${count}})`));
+  return m ? m[1].match(/../g).map(h => parseInt(h, 16)) : null;
+}
+const word = (b, i = 0) => b ? b[i] * 256 + b[i + 1] : null;
+const calc = (v, f) => v === null || v === undefined ? null : f(v);
+
+async function wake(elm) {
+  for (const c of ['ATZ', 'ATE0', 'ATL0', 'ATH0', 'ATSP0']) await elm.cmd(c, 4000);
+  const rows = await elm.cmd('0100', 20000);
+  log('0100 -> ' + rows.join(' | '));
+  if (!payload(rows, '0100', 4)) return false;
+  await elm.cmd('ATSH7E0'); await elm.cmd('ATCRA7E8');
+  return true;
+}
+const b16 = k => b => word(b) * k;
+// turatia si viteza se citesc la fiecare trecere; din restul, cate unul pe trecere
+const FAST = [['010C', 2, b => ({ rpm: word(b) / 4 })], ['010D', 1, b => ({ kmh: b[0] })]];
+const REGEN = ['018B', 2, b => ({ regen: b[0] & 1 ? b[1] & 1 : null })];  // cod standard, bitul 0 = in curs
+const SLOW = [
+  ['010B', 1, b => ({ map: b[0] })],
+  ['22207D', 2, b => ({ dur: word(b) })],
+  ['22208B', 2, b => ({ soot: word(b) / 100 })],
+  ['010B', 1, b => ({ map: b[0] })],
+  ['22208C', 2, b => ({ sootM: (word(b) > 32767 ? word(b) - 65536 : word(b)) / 100 })],
+  ['22295A', 3, b => ({ dist: (b[0] * 65536 + b[1] * 256 + b[2]) / 1000 })],
+  ['010B', 1, b => ({ map: b[0] })],
+  ['0178', 7, b => Object.fromEntries([1, 3, 5].map((i, n) => ['t' + (n + 1), b[0] >> n & 1 ? word(b, i) / 10 - 40 : null]))],
+  ['0105', 1, b => ({ cool: b[0] - 40 })],
+  ['010B', 1, b => ({ map: b[0] })],
+  ['0142', 2, b => ({ volt: word(b) / 1000 })],
+  ['011F', 2, b => ({ run: word(b) })],                 // secunde de la pornirea motorului
+  ['0133', 1, b => ({ baro: b[0] })],
+  ['0146', 1, b => ({ out: b[0] - 40 })]
+];
+const KEYS = { '010C': ['rpm'], '010D': ['kmh'], '018B': ['regen'], '010B': ['map'], '22207D': ['dur'], '22208B': ['soot'],
+  '22208C': ['sootM'], '22295A': ['dist'], '0178': ['t1', 't2', 't3'], '0105': ['cool'], '0142': ['volt'],
+  '011F': ['run'], '0133': ['baro'], '0146': ['out'] };
+const blank = () => Object.fromEntries(Object.values(KEYS).flat().map(k => [k, null]));
+async function read(elm, v, [req, n, fn]) {
+  const b = payload(await elm.cmd(req), req, n);
+  KEYS[req].forEach(k => v[k] = null);                  // o citire ratata nu lasa valoarea veche pe ecran
+  if (b) Object.assign(v, fn(b));
+  if (req === '011F' && b) v.runAt = Date.now();
+  if (req === '22207D') { v.growing = v.dur !== null && lastDur !== null && v.dur > lastDur; v.durKnown = v.dur !== null && lastDur !== null; lastDur = v.dur; }
+  return !!b;
+}
+
+/* ---------- cursa ---------- */
+let trip;
+const newTrip = () => { trip = { start: Date.now(), last: 0, km: 0, move: 0, max: 0, vmax: 0 }; };
+function track(v) {
+  const now = Date.now(), dt = trip.last ? (now - trip.last) / 1000 : 0;
+  trip.last = now;
+  if (v.kmh !== null && dt < 5) { trip.km += v.kmh * dt / 3600; if (v.kmh > 3) trip.move += dt; }
+  trip.max = Math.max(trip.max, v.rpm || 0); trip.vmax = Math.max(trip.vmax, v.kmh || 0);
+}
+const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+
+/* ---------- logica de alerta ---------- */
+let active = false, current = null, lastDur = null, lastSave = 0;
+function save() { if (!demo) store.set('dpf-events', events); }
+function list() { return demo ? demoEvents : events; }
+function startEvent(v) {
+  current = { start: Date.now(), soot0: v.soot, max: v.t1 };
+  list().unshift(current); save(); drawEvents();
+}
+function endEvent(how, v) {
+  if (current) { current.end = Date.now(); current.how = how; if (v) current.soot1 = v.soot; }
+  current = null; active = false; save(); drawEvents();
+}
+function process(v) {
+  // 018B decide; daca lipseste, folosim durata care creste
+  const known = v.regen !== null || !!v.durKnown;
+  const now = v.regen !== null ? !!v.regen : !!v.growing;
+
+  if (active && v.rpm === 0) {
+    endEvent('întreruptă', v);
+    beeps(500, 5, .4); say('Atenție. Regenerarea a fost întreruptă.');
+    show('warn', 'Regenerare întreruptă', 'Motorul s-a oprit înainte să termine.');
+  } else if (known && now && !active && v.rpm !== 0) {
+    active = true; startEvent(v);
+    beeps(1500, 4); say('A început regenerarea. Nu opri motorul.');
+  } else if (known && !now && active) {
+    endEvent('încheiată', v);
+    beeps(800, 1, 1); say('Regenerarea s-a încheiat.');
+  }
+  if (active) {
+    if (v.t1 !== null) current.max = Math.max(current.max ?? -99, v.t1);
+    const min = Math.floor((Date.now() - current.start) / 60000);
+    show('regen', 'Regenerare', `Nu opri motorul. Durează de ${min} min.`);
+  } else if (v.rpm === 0) {
+    if ($('title').textContent !== 'Regenerare întreruptă') show('', 'Motor oprit', 'Aștept să pornești motorul.');
+  } else if (known) show('ok', 'Normal', 'Nu regenerează acum.');
+  else show('warn', 'Stare necunoscută', 'Mașina răspunde, dar nu primesc starea DPF.');
+
+  if (!demo && Date.now() - lastSave > 30000) {
+    lastSave = Date.now();
+    samples.push([lastSave, v.regen, v.dur, v.soot, v.sootM, v.dist, v.t1, v.t2, v.t3, v.rpm, v.cool, v.volt, v.kmh, v.map]);
+    if (samples.length > 5000) samples = samples.slice(-5000);
+    store.set('dpf-samples', samples);
+  }
+}
+function lost(title, text) {
+  stale(true); lastDur = null;
+  if (active) {
+    endEvent('necunoscut, am pierdut legătura');
+    beeps(500, 5, .4); say('Am pierdut legătura cu mașina în timpul regenerării.');
+    show('warn', 'Legătură pierdută', 'Regenerarea era în curs. Nu știu dacă s-a terminat.');
+  } else show('warn', title, text);
+}
+
+/* ---------- afisare ---------- */
+function show(cls, title, text) {
+  $('state').className = cls;
+  if ($('title').textContent !== title) $('title').textContent = title;
+  if ($('msg').textContent !== text) $('msg').textContent = text;
+}
+const f = (v, n, u) => v === null || v === undefined ? '–' : v.toFixed(n).replace('.', ',') + ' ' + u;
+const IDS = ['trip', 'engine', 'vals', 'gauge'];
+function stale(on) { IDS.forEach(i => $(i).className = on ? 'stale' : ''); if (on) needle(null); }
+const cells = a => a.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join('');
+const RMAX = 6000, RRED = 5000;
+const pt = (deg, rad) => { const a = deg * Math.PI / 180; return [150 + rad * Math.sin(a), 150 - rad * Math.cos(a)]; };
+const arc = (a, b, rad) => `M${pt(a, rad)} A${rad} ${rad} 0 ${b - a > 180 ? 1 : 0} 1 ${pt(b, rad)}`;
+const ang = rpm => -120 + 240 * Math.min(rpm, RMAX) / RMAX;
+$('track').setAttribute('d', arc(-120, 120, 120)); $('arc').setAttribute('d', arc(-120, 120, 120));
+$('red').setAttribute('d', arc(ang(RRED), 120, 120));
+$('ticks').innerHTML = [0, 1, 2, 3, 4, 5, 6].map(n => { const [x, y] = pt(ang(n * 1000), 95); return `<text x="${x}" y="${y}">${n}</text>`; }).join('');
+function needle(v) {
+  const rpm = v && v.rpm !== null ? v.rpm : 0;
+  $('needle').style.transform = `rotate(${ang(rpm)}deg)`;
+  $('arc').style.strokeDashoffset = 100 - 100 * Math.min(rpm, RMAX) / RMAX;
+  $('arc').style.stroke = rpm >= RRED ? 'var(--hot)' : '';
+  $('kmh').textContent = v && v.kmh !== null ? v.kmh : '–';
+  $('rpm').textContent = v && v.rpm !== null ? Math.round(v.rpm) : '–';
+  const cold = v && v.cool !== null && v.cool < 60 && rpm > 0;
+  $('hint').textContent = cold ? (rpm > 2500 ? 'Motor rece, ia-o ușor' : 'Motor rece') : '';
+}
+function draw(v) {
+  stale(false); needle(v);
+  const run = v.run !== null && v.rpm > 0 ? v.run + (Date.now() - v.runAt) / 1000 : null;
+  const boost = v.map !== null && v.baro !== null ? (v.map - v.baro) / 100 : null;
+  $('trip').innerHTML = cells([
+    ['Motor pornit de', run === null ? '–' : clock(run)], ['Distanță', f(trip.km, 1, 'km')],
+    ['Viteză medie în mers', trip.move > 30 ? f(trip.km / trip.move * 3600, 0, 'km/h') : '–'], ['Turație maximă', f(trip.max, 0, 'rpm')]]);
+  $('engine').innerHTML = cells([
+    ['Antigel', f(v.cool, 0, '°C')], ['Presiune turbo', f(boost, 2, 'bar')],
+    ['Tensiune', f(v.volt, 2, 'V')], ['Afară', f(v.out, 0, '°C')]]);
+  $('vals').innerHTML = cells([
+    ['Funingine calculată', f(v.soot, 2, 'g')], ['Funingine măsurată', f(v.sootM, 2, 'g')],
+    ['Evacuare 1', f(v.t1, 0, '°C')], ['Evacuare 2', f(v.t2, 0, '°C')],
+    ['Evacuare 3', f(v.t3, 0, '°C')], ['De la ultima (neconfirmat)', f(v.dist, 1, 'km')]]);
+}
+function drawEvents() {
+  const l = list();
+  $('events').innerHTML = l.length ? l.slice(0, 20).map(e => {
+    const min = e.end ? Math.max(1, Math.round((e.end - e.start) / 60000)) + ' min, ' + e.how : 'în curs';
+    return `<li>${new Date(e.start).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' })}: ${min}` +
+      `<br><span class="dim">Funingine ${f(e.soot0, 1, 'g')} → ${f(e.soot1, 1, 'g')}, evacuare maxim ${f(e.max, 0, '°C')}</span></li>`;
+  }).join('') : '<li class="dim">Nicio regenerare înregistrată încă.</li>';
+}
+
+/* ---------- ecran aprins ---------- */
+let lock;
+async function keepAwake() {
+  try { if (navigator.bluetooth && navigator.bluetooth.setScreenDimEnabled) navigator.bluetooth.setScreenDimEnabled(true); } catch {}
+  try { if (navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch {}
+}
+
+/* ---------- bucla principala ---------- */
+let running = null;
+function stop() {
+  const r = running; running = null;
+  if (r && r.elm) r.elm.close();
+  if (active) endEvent('necunoscut, monitor oprit');
+  demo = false; lastDur = null;
+  $('connect').textContent = 'Conectează'; $('demo').textContent = 'Demo';
+  $('connect').disabled = $('demo').disabled = false;
+  $('link').textContent = 'Neconectat'; stale(true);
+  show('', 'Neconectat', 'Pune contactul și apasă Conectează.'); drawEvents();
+}
+async function start() {
+  if (!navigator.bluetooth) {
+    show('warn', 'Deschide în Bluefy', 'Browserul acesta nu are acces la Bluetooth. Demo merge oriunde.');
+    return;
+  }
+  const me = { elm: new Elm() }, elm = me.elm;
+  try { await elm.pick(); } catch (e) {
+    log('Alegere: ' + e.message); show('warn', 'Neconectat', 'Nu ai ales niciun adaptor. Caută „OBDII” în listă.'); return;
+  }
+  running = me; newTrip(); keepAwake();
+  $('connect').textContent = 'Oprește'; $('demo').disabled = true;
+  while (running === me) {
+    try {
+      if (!elm.up) {
+        $('link').textContent = 'Mă conectez…'; stale(true);
+        if (!active) show('', 'Mă conectez', 'Durează câteva secunde.');
+        await elm.open();
+      }
+      $('link').textContent = 'ELM conectat';
+      if (!await wake(elm)) {
+        if (running !== me) break;
+        lost('Mașina nu răspunde', 'ELM-ul e conectat. Verifică dacă e pus contactul.');
+        await sleep(10000); continue;
+      }
+      let empty = 0, n = 0;
+      const v = blank();
+      while (running === me && empty < 4) {
+        let ok = false;
+        for (const q of FAST) ok = await read(elm, v, q) || ok;
+        if (n % 2 === 0) ok = await read(elm, v, REGEN) || ok;
+        else ok = await read(elm, v, SLOW[(n - 1) / 2 % SLOW.length]) || ok;
+        if (running !== me) break;
+        if (!ok) { empty++; continue; }                 // nimic valid: nu afisam „Normal”
+        empty = 0; $('link').textContent = 'Live ' + new Date().toLocaleTimeString('ro-RO');
+        track(v);
+        if (n % 2 === 0 && (n > 0 || v.regen !== null)) process(v);
+        draw(v); n++;
+      }
+      if (running === me) lost('Mașina nu răspunde', 'Probabil ai luat contactul. Reîncerc singur.');
+    } catch (e) {
+      if (running !== me) break;
+      log('Eroare: ' + e.message); elm.up = false; elm.close();
+      $('link').textContent = 'Reconectez…';
+      lost('Legătură pierdută', 'Reîncerc singur. Ține telefonul aproape de ELM.');
+      await sleep(4000);
+    }
+  }
+}
+async function startDemo() {
+  const me = {}; running = me; demo = true; demoEvents = []; newTrip(); drawEvents();
+  $('demo').textContent = 'Oprește demo'; $('connect').disabled = true; $('link').textContent = 'DEMO, date inventate';
+  // porneste de la valorile citite pe masina ta
+  let v = { ...blank(), regen: 0, dur: 0, soot: 21.5, sootM: 19.8, dist: 131.4, t1: 210, t2: 190, t3: 170, rpm: 850, cool: 52, volt: 14.1,
+    kmh: 0, map: 104, baro: 101, out: 6, run: 0, runAt: Date.now() };
+  for (let i = 0; running === me; i++) {
+    const s = i / 4, c = s % 40, on = c >= 8 && c < 28, go = (a, b) => a + (b - a) * .07, g = s % 6 / 6;
+    const kmh = Math.min(90, s * 5) + 6 * Math.sin(s / 3), rpm = kmh < 5 ? 850 : 1400 + 1500 * g;
+    v = { ...v, regen: +on, dur: on ? Math.floor(c - 8) : 0, soot: on ? Math.max(3, v.soot - .22) : v.soot + .01,
+      sootM: on ? Math.max(2, v.sootM - .22) : v.sootM + .01, dist: c === 28 ? 0 : v.dist + kmh / 14400,
+      t1: go(v.t1, on ? 640 : 210), t2: go(v.t2, on ? 610 : 190), t3: go(v.t3, on ? 560 : 170),
+      cool: Math.min(88, 52 + Math.floor(s)), kmh: Math.max(0, Math.round(kmh)), rpm, map: 104 + Math.round(90 * g) };
+    track(v); if (i % 4 === 0) process(v); draw(v); await sleep(250);
+  }
+}
+
+$('connect').onclick = () => { unlockAudio(); running ? stop() : start(); };
+$('demo').onclick = () => { unlockAudio(); running ? stop() : startDemo(); };
+$('sound').onclick = () => { unlockAudio(); beeps(1500, 4); say('Test. A început regenerarea. Nu opri motorul.'); };
+$('export').onclick = async () => {
+  const head = 'ora,regenerare_018B,durata_207D,funingine_calc_g,funingine_mas_g,km_neconfirmat,evacuare1,evacuare2,evacuare3,rpm,antigel,volti,kmh,admisie_kPa';
+  const csv = [head, ...samples.map(s => [new Date(s[0]).toISOString(), ...s.slice(1).map(x => x === null ? '' : +x.toFixed(2))].join(','))].join('\n');
+  const text = csv + '\n\nREGENERARI\n' + JSON.stringify(events) + '\n\nJURNAL\n' + lines.join('\n');
+  try {
+    if (navigator.share) await navigator.share({ title: 'Istoric DPF', text });
+    else { await navigator.clipboard.writeText(text); $('link').textContent = 'Istoric copiat'; }
+  } catch (e) { log('Export: ' + e.message); }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden && running) { keepAwake(); if (audio) audio.resume(); } });
+// o regenerare ramasa deschisa dintr-o sesiune inchisa brusc
+events.forEach(e => { if (!e.end) { e.end = e.start; e.how = 'necunoscut, pagina s-a închis'; } });
+newTrip(); draw(blank()); stale(true); drawEvents();
+</script>
+</body>
+</html>
